@@ -43,20 +43,9 @@ jobs:
           set -o pipefail
           echo "$SPRINT"
           pipenv run python ./all_data.py "$SPRINT" 2>&1 | tee ./all_data_logs.txt
-      - name: Read package.json
+      - name: Build Metrics Message
         if: startsWith(steps.page-url.outputs.match, 'https')
-        id: file
-        uses: juliangruber/read-file-action@v1
-        with:
-          path: ./all_sprint_data.txt
-      - name: Prep Metrics Blob
-        if: startsWith(steps.page-url.outputs.match, 'https')
-        id: metrics
-        uses: ashley-taylor/regex-property-action@v1.3
-        with:
-          value: ${{ steps.file.outputs.content }}
-          regex: '\s*\n\s*'
-          replacement: '\n'
+        run: pipenv run python ./metrics_slack_payload.py ./all_sprint_data.txt ./metrics_payload.json
       - name: Report Metrics Results
         if: startsWith(steps.page-url.outputs.match, 'https')
         uses: slackapi/slack-github-action@v1.26.0
@@ -64,20 +53,11 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SCRUM_PRIVATE_WEBHOOK }}
           SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
         with:
-          payload: |
-            {
-              "blocks": [
-                {
-                  "type": "section",
-                  "text": {
-                    "type": "mrkdwn",
-                    "text": "Here are the latest Sprint Metrics! \n```${{ steps.metrics.outputs.value }}```"
-                  }
-                }
-              ]
-            }
+          payload-file-path: ./metrics_payload.json
+          payload-file-path-parsed: false
       - name: Notify Leads
-        if: startsWith(steps.page-url.outputs.match, 'https')
+        # The report is ready even if posting the metrics above failed
+        if: ${{ !cancelled() && startsWith(steps.page-url.outputs.match, 'https') }}
         uses: slackapi/slack-github-action@v1.26.0
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.TEAM_LEADS_SLACK_WEBHOOK }}
