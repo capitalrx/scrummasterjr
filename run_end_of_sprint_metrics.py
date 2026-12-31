@@ -1,8 +1,34 @@
-import os
-from scrummasterjr.jira import Jira
-import logging, re
+import os, logging
+from datetime import date
 
-from atlassian import Confluence
+from scrummasterjr.confluence import ConfluenceClient
+from scrummasterjr.eosreport import EosReport, PENDING_PREFIX
+from scrummasterjr.jira import Jira
+
+
+def updateReport(jira, confluence, parent_page_id, today):
+    """Fills in the oldest pending report whose sprint has ended
+
+    Returns:
+        tuple - the sprint label (like 26.25) and page URL, or None if there was nothing to do
+    """
+    for child in confluence.getChildPages(parent_page_id):
+        report = EosReport.fromTitle(child['title'], today)
+        if not report or not report.pending:
+            continue
+
+        if report.end > today:
+            print(f"Sprint {report.label} hasn't ended yet, skipping its report")
+            continue
+
+        url = confluence.getPageUrl(confluence.getPage(child['id']))
+        print(f"Updating page {url}")
+        page = jira.updateNotionSummaryPage(url, child['title'].replace(PENDING_PREFIX, ''))
+        return report.label, confluence.getPageUrl(page)
+
+    print("No reports are ready for metrics, nothing to do")
+    return None
+
 
 if __name__ == '__main__':
 
@@ -10,28 +36,13 @@ if __name__ == '__main__':
         level=os.getenv('LOG_LEVEL', 'INFO')
     )
 
-    jira_host = os.environ["JIRA_HOST"]
-    jira_user = os.environ["JIRA_USER"]
-    jira_token = os.environ["JIRA_TOKEN"]
+    jira = Jira(os.environ["JIRA_HOST"], os.environ["JIRA_USER"], os.environ["JIRA_TOKEN"])
 
-    jira = Jira(jira_host, jira_user, jira_token)
-    confluence = Confluence(
-        url=f"https://{os.environ['JIRA_HOST']}",
-        username=os.environ["JIRA_USER"],
-        password=os.environ["JIRA_TOKEN"]
-    )
-
-    parent_page_id = os.environ["PARENT_PAGE_ID"]
-
-    children = confluence.get_child_pages(parent_page_id)
-
-    for child in children:
-        if child['title'].startswith('[PENDING METRICS]'):
-            print(f"Updating page https://{os.environ['JIRA_HOST']}/wiki{child['_links']['webui']}")
-            jira.updateNotionSummaryPage(f"https://{os.environ['JIRA_HOST']}/wiki{child['_links']['webui']}")
-            confluence.update_page(child['id'], title=child['title'].replace("[PENDING METRICS] ", ""))
-            print(f"https://{os.environ['JIRA_HOST']}/wiki{child['_links']['webui']}")
-            exit()
-
-    print("Unable to find any pages starting with [PENDING METRICS]")
-    exit(1)
+    result = updateReport(jira, ConfluenceClient(), os.environ["PARENT_PAGE_ID"], date.today())
+    if result:
+        label, url = result
+        if 'GITHUB_OUTPUT' in os.environ:
+            with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                output.write(f"sprint={label}\n")
+        # The workflow reads the URL from the last line
+        print(url)

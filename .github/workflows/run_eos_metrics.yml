@@ -21,6 +21,7 @@ jobs:
             JIRA_TOKEN: ${{ secrets.JIRA_TOKEN }}
             PARENT_PAGE_ID: ${{ vars.PARENT_PAGE_ID }}
         run: |
+          set -o pipefail
           pipenv run python ./run_end_of_sprint_metrics.py 2>&1 | tee ./eos_logs.txt
           echo "POTENTIAL_URL=$( tail -n 1 eos_logs.txt )" >> $GITHUB_ENV
       - name: Get Page URL
@@ -31,16 +32,17 @@ jobs:
           regex: 'https:\/\/[\w\.\/\+~]*Sprint\+(\d+)\+Report.*$'
           flags: "i"
       - id: all_data_script
+        if: startsWith(steps.page-url.outputs.match, 'https')
         env:
             JIRA_HOST: ${{ vars.JIRA_HOST }}
             JIRA_USER: ${{ secrets.JIRA_USER }}
             JIRA_TOKEN: ${{ secrets.JIRA_TOKEN }}
             PARENT_PAGE_ID: ${{ vars.PARENT_PAGE_ID }}
-            SPRINT_NUMBER: ${{ steps.page-url.outputs.group1 }}
+            SPRINT: ${{ steps.update_eos_page.outputs.sprint }}
         run: |
-          SPRINT_NUMBER=$(printf %02d $SPRINT_NUMBER)
-          echo $SPRINT_NUMBER
-          pipenv run python ./all_data.py "$(date +'%y').$SPRINT_NUMBER" 2>&1 | tee ./all_data_logs.txt
+          set -o pipefail
+          echo "$SPRINT"
+          pipenv run python ./all_data.py "$SPRINT" 2>&1 | tee ./all_data_logs.txt
       - name: Read package.json
         if: startsWith(steps.page-url.outputs.match, 'https')
         id: file
@@ -48,6 +50,7 @@ jobs:
         with:
           path: ./all_sprint_data.txt
       - name: Prep Metrics Blob
+        if: startsWith(steps.page-url.outputs.match, 'https')
         id: metrics
         uses: ashley-taylor/regex-property-action@v1.3
         with:

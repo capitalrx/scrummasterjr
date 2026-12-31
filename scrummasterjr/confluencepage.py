@@ -1,33 +1,57 @@
-import os
-
-from atlassian import Confluence
-
-from datetime import datetime
 import logging
 import re
 from collections import deque
 
 from bs4 import BeautifulSoup
 
+from scrummasterjr.confluence import ConfluenceClient
+from scrummasterjr.error import ScrumMasterJrError
+
+# Shown as N/A when we can't find a team's board or sprint
+BOARD_TAGS = [
+    '[sprint-goal]',
+    '[points-committed]',
+    '[points-completed]',
+    '[delta-points-committed]',
+    '[previous-points-committed]',
+    '[items-added-link]',
+    '[items-not-completed-link]',
+    '[predictability-commitments]',
+    '[delta-predictability-commitments]',
+    '[previous-predictability-commitments]',
+    '[dev-points]',
+    '[dev-count]',
+    '[points-per-dev]',
+    '[design-points-committed]',
+    '[design-points-completed]',
+    '[bugs-completed]',
+    '[points-prod-support]',
+    '[average-unplanned-completed-points]',
+    '[average-design-points]',
+    '[average-velocity]',
+    '[next-sprint-goal]',
+    '[next-points-committed]',
+    '[next-items-committed]',
+]
+
 class ConfluencePage:
 
     def __init__(self, page_url):
-        self.__client = Confluence(
-            url=f"https://{os.environ['JIRA_HOST']}",
-            username=os.environ["JIRA_USER"],
-            password=os.environ["JIRA_TOKEN"]
-        )
+        self.__client = ConfluenceClient()
         self.page_id = re.search("(\d*)\/[^\/]*$", page_url).groups()[0]
         logging.info(f"Page URL: {page_url}\nPage ID: {self.page_id}")
-        self.page = self.__client.get_page_by_id(self.page_id, expand='body.storage')
+        self.page = self.__client.getPage(self.page_id)
         self.contents = self.page['body']['storage']['value']
         self.queue = None
 
-    def searchAndReplace(self, replacement_dictionary, stopping_block_patterns = [], dictionary_update_callback = None):
+    def searchAndReplace(self, replacement_dictionary, stopping_block_patterns = [], dictionary_update_callback = None, page_title = None):
         soup = BeautifulSoup(self.contents, 'html.parser')
         self.queue = deque(soup.contents[0].contents)
 
         logging.info(f"Replacement Dictionary\n{replacement_dictionary}")
+
+        boards = 0
+        boards_with_metrics = 0
 
         total_items_committed = 0
         total_items_completed = 0
@@ -81,6 +105,16 @@ class ConfluencePage:
                         replacement_dictionary['[pod-points-completed]'] = str(pod_points_completed)
                         replacement_dictionary['[pod-points-planned-completed]'] = str(pod_points_planned_completed)
                         replacement_dictionary['[pod-commitment-predictability]'] = pod_commitment_predictability
+
+                        if block.string.startswith('[board '):
+                            boards += 1
+                            if '[points-committed]' in replacement_dictionary:
+                                boards_with_metrics += 1
+                            else:
+                                # Shows up as a warning on the GitHub Actions run
+                                print(f"::warning::No sprint metrics found for {block.string}")
+                            for tag in BOARD_TAGS:
+                                replacement_dictionary.setdefault(tag, 'N/A')
 
                         block.replace_with()
                         if "[next-sprint-goal]" in replacement_dictionary:
@@ -161,5 +195,8 @@ class ConfluencePage:
 
         logging.info(f"------------------------\nSoup:\n{soup}\n------------------------")
 
-        if self.contents != soup:
-            self.__client.update_page(self.page_id, self.page['title'], body=str(soup), representation="storage", always_update=True)
+        if boards and not boards_with_metrics:
+            raise ScrumMasterJrError(f"No sprint metrics found for any of the {boards} boards on page {self.page_id}, so I didn't update it")
+
+        self.page = self.__client.updatePage(self.page, page_title or self.page['title'], str(soup))
+        return self.page

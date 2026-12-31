@@ -1,6 +1,37 @@
-import os, logging, re, datetime
+import os, logging, sys
+from datetime import date
 
-from atlassian import Confluence
+from scrummasterjr.confluence import ConfluenceClient
+from scrummasterjr.eosreport import EosReport
+
+
+def generateReport(confluence, template_page_id, parent_page_id, today):
+    """Creates the page for the current sprint, unless it already exists
+
+    Returns:
+        string - the URL of the new page, or None if there was nothing to do
+    """
+    reports = [EosReport.fromTitle(child['title'], today) for child in confluence.getChildPages(parent_page_id)]
+    reports = [report for report in reports if report]
+    if not reports:
+        sys.exit(f"Page {parent_page_id} has no End of Sprint reports to continue from")
+
+    previous = reports[-1]
+    if previous.end > today:
+        print(f"The report for sprint {previous.label} already exists and the sprint hasn't ended, nothing to do")
+        return None
+
+    current = previous.next()
+
+    template = confluence.getPage(template_page_id)
+    body = template['body']['storage']['value']
+    body = body.replace('[sprint {sprint number}]', f'[sprint {current.label}]')
+    body = body.replace('[next-sprint {sprint number}]', f'[next-sprint {current.next().label}]')
+    body = body.replace('[previous-sprint {sprint number}]', f'[previous-sprint {previous.label}]')
+
+    page = confluence.createPage(template['spaceId'], parent_page_id, current.title, body)
+    return confluence.getPageUrl(page)
+
 
 if __name__ == '__main__':
 
@@ -8,46 +39,7 @@ if __name__ == '__main__':
         level=os.getenv('LOG_LEVEL', 'INFO')
     )
 
-    confluence = Confluence(
-        url=f"https://{os.environ['JIRA_HOST']}",
-        username=os.environ["JIRA_USER"],
-        password=os.environ["JIRA_TOKEN"]
-    )
-
-    template_page_id = os.environ["TEMPLATE_PAGE_ID"]
-    parent_page_id = os.environ["PARENT_PAGE_ID"]
-
-    # Find the last EOS
-    children = confluence.get_child_pages(parent_page_id)
-    *_, last_child = children
-
-    match = re.search(r'^End of Sprint (\d+) Report - (\d+\/\d+) to (\d+\/\d+)', last_child['title'])
-    if match: 
-        now = datetime.datetime.now()
-        previous_end = datetime.datetime.strptime(f"{match.group(3)}/{now.strftime('%y')}", "%m/%d/%y")
-
-        # Assume that this is going to run on the Monday before the sprint ending on Wednesday
-        # UPDATE: We want this run on the first Monday of the sprint
-        # if previous_end > now-datetime.timedelta(days=7):
-        #     print(f"Previous EOS ended on {match.group(3)} and we need to wait until next week to cut a new one")
-        #     exit(1)
-
-        current_sprint_number = int(match.group(1))+1
-        current_sprint_string = f"{now.strftime('%y')}.{current_sprint_number:02}"
-        next_sprint = f"{now.strftime('%y')}.{current_sprint_number+1:02}"
-        previous_sprint = f"{now.strftime('%y')}.{current_sprint_number-1:02}"
-        
-        start_date = previous_end.strftime('%m/%d')
-        end_date = (previous_end+datetime.timedelta(days=14)).strftime('%m/%d')
-
-        source = confluence.get_page_by_id(template_page_id, expand='body.storage')
-        newbody = source['body']['storage']['value']
-
-        newbody = re.sub(r'\[sprint {sprint number}\]', f'[sprint {current_sprint_string}]', newbody)
-        newbody = re.sub(r'\[next-sprint {sprint number}\]', f'[next-sprint {next_sprint}]', newbody)
-        newbody = re.sub(r'\[previous-sprint {sprint number}\]', f'[previous-sprint {previous_sprint}]', newbody)
-
-        dest = confluence.update_or_create(parent_page_id, f"[PENDING METRICS] End of Sprint {current_sprint_number} Report - {start_date} to {end_date}", newbody)
-    else: 
-        print("Last child in parent does not match EOS title formatting")
-        exit(1)
+    url = generateReport(ConfluenceClient(), os.environ["TEMPLATE_PAGE_ID"], os.environ["PARENT_PAGE_ID"], date.today())
+    if url:
+        # The workflow reads the URL from the last line
+        print(url)

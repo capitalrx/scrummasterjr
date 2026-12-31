@@ -23,6 +23,7 @@ jobs:
             PARENT_PAGE_ID: ${{ vars.PARENT_PAGE_ID }}
         id: script
         run: |
+          set -o pipefail
           pipenv run python ./generate_eos_report_page.py 2>&1 | tee eos_report_logs.txt
           echo "POTENTIAL_URL=$( tail -n 1 eos_report_logs.txt )" >> $GITHUB_ENV
       - name: Get Page URL
