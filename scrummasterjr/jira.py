@@ -934,6 +934,11 @@ class Jira:
         logging.debug(f"Sprints: {sprints}")
         return sprints
 
+    def getSummarySprint(self, label):
+        """Finds the sprint for the current board and sprint letters, with or without a space between them (26.26H or 26.26 SG)"""
+        letters = self.summary['specific_sprint_name_match'] or ''
+        return self.getMatchingSprintInBoard(self.summary['board_id'], rf"{re.escape(label)}\s*{re.escape(letters)}")
+
     def getMatchingSprintInBoard(self, board_id, contains):
         all_sprints = self.getSprintsInBoard(board_id)
 
@@ -956,7 +961,8 @@ class Jira:
                     else:
                         sprintID = str(int(sprintID) - 1).zfill(2)
 
-                current_sprint = self.getMatchingSprintInBoard(self.summary['board_id'], f"{self.summary['current_sprint']}{self.summary['specific_sprint_name_match']}")
+                current_data = None
+                current_sprint = self.getSummarySprint(self.summary['current_sprint'])
                 if current_sprint:
                     logging.info(f"We have a sprint: {current_sprint}")
                     current_data = self.generateAllSprintReportData(current_sprint['id'])
@@ -966,18 +972,19 @@ class Jira:
                     logging.info("Couldn't find sprint, moving on")
 
                 if 'previous_sprint' in self.summary.keys():
-                    previous_sprint = self.getMatchingSprintInBoard(self.summary['board_id'], f"{self.summary['previous_sprint']}{self.summary['specific_sprint_name_match']}")
+                    previous_sprint = self.getSummarySprint(self.summary['previous_sprint'])
                     if previous_sprint:
                         logging.info(f"We have a previous sprint: {previous_sprint}")
                         previous_data = self.generateAllSprintReportData(previous_sprint['id'])
                         dictionary = self.generatePreviousNotionReplacementDictionary(previous_data)
                         notion_dictionary.update(dictionary)
 
-                        dictionary = self.generateDeltaNotionReplacementDictionary(current_data, previous_data)
-                        notion_dictionary.update(dictionary)    
+                        if current_data:
+                            dictionary = self.generateDeltaNotionReplacementDictionary(current_data, previous_data)
+                            notion_dictionary.update(dictionary)
 
             if 'next_sprint' in self.summary.keys():
-                sprint = self.getMatchingSprintInBoard(self.summary['board_id'], f"{self.summary['next_sprint']}{self.summary['specific_sprint_name_match']}")
+                sprint = self.getSummarySprint(self.summary['next_sprint'])
                 if sprint:
                     data = self.generateAllSprintReportData(sprint['id'])
                     dictionary = self.generateNextSprintNotionReplacementDictionary(data)
@@ -1020,13 +1027,13 @@ class Jira:
                 return self.setSummaryPreviousSprint(results.group('value'))
         return {}
 
-    def updateNotionSummaryPage(self, notion_url):
+    def updateNotionSummaryPage(self, notion_url, new_title = None):
         self.summary = {}
         self.summary['page'] = ConfluencePage(notion_url)
 
         stopping_block_patterns = ['\[sprint ', '\[next-sprint ', '\[board ', '\[previous-sprint ']
 
-        self.summary['page'].searchAndReplace({}, stopping_block_patterns, self.updateSummary)
+        return self.summary['page'].searchAndReplace({}, stopping_block_patterns, self.updateSummary, new_title)
 
     def getAveragePredictabilities(self, board_id, sprint_id):
         sprints = self.getSprintsInBoard(board_id)
